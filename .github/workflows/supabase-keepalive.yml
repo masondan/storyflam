@@ -11,6 +11,15 @@ jobs:
     steps:
       - name: Ping Supabase
         run: |
-          curl -s -o /dev/null -w "HTTP status: %{http_code}\n" \
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
             "https://adztfppazdmhpiahtfmh.supabase.co/rest/v1/activity_log?select=id&limit=1" \
-            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}"
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}")
+          
+          echo "HTTP status: $HTTP_CODE"
+          
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "Error: Supabase ping failed with status $HTTP_CODE"
+            exit 1
+          fi
+          
+          echo "Supabase keepalive successful"

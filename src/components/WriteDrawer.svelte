@@ -62,6 +62,9 @@
   let isBoldActive = false
   let isHeadingActive = false
   let isLinkActive = false
+  
+  // Media dropdown state
+  let showMediaDropdown = false
 
   $: canPublish = title.trim().length > 0 && !!$session?.publicationName
   $: isEditingExisting = !!$editingStory.id
@@ -583,6 +586,23 @@
        }
 
   // Bottom toolbar formatting functions
+  function toggleMediaDropdown(event: Event) {
+    event.stopPropagation()
+    showMediaDropdown = !showMediaDropdown
+  }
+
+  function selectImage(event: Event) {
+    event.preventDefault()
+    imageFileInput.click()
+    showMediaDropdown = false
+  }
+
+  function selectVideo(event: Event) {
+    event.preventDefault()
+    videoFileInput.click()
+    showMediaDropdown = false
+  }
+
   function updateToolbarActiveStates() {
     if (!quillInstance) {
       isBoldActive = false
@@ -802,11 +822,12 @@
 </script>
 
 {#if $writeDrawerOpen}
-  <div
-    class="fixed bottom-0 left-1/2 -translate-x-1/2 max-w-[480px] w-full z-50 bg-white flex flex-col h-svh"
-    transition:fly={{ y: '100%', duration: 300 }}
-    style="--selection-color: #{$teamColors.secondary};"
-  >
+   <div
+     class="fixed bottom-0 left-1/2 -translate-x-1/2 max-w-[480px] w-full z-50 bg-white flex flex-col h-svh"
+     transition:fly={{ y: '100%', duration: 300 }}
+     style="--selection-color: #{$teamColors.secondary};"
+     on:click={() => { if (showMediaDropdown) showMediaDropdown = false }}
+   >
     <!-- Header -->
     <header class="flex items-center justify-between px-4 py-3 shrink-0 border-b border-[#efefef]">
       <button
@@ -953,65 +974,93 @@
       <!-- Toolbar -->
       <footer class="border-t border-[#efefef] px-4 py-3 bg-white">
       <div class="flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <button 
-            on:click={toggleBold} 
-            class="p-2 transition-all"
+        <div class="flex items-center gap-2">
+          <!-- Add Media Button with Dropdown -->
+          <div class="relative">
+            <button
+              on:click={toggleMediaDropdown}
+              class="toolbar-icon-btn p-1.5 transition-all relative"
+              aria-label="Add media"
+              disabled={uploadingImage || uploadingVideo}
+            >
+              <img
+                src="/icons/icon-add-fill.svg"
+                alt=""
+                class="w-9 h-9 transition-all"
+                class:animate-pulse={uploadingImage || uploadingVideo}
+                style="filter: brightness(0) saturate(100%) invert(14%) sepia(95%) saturate(3500%) hue-rotate(256deg) brightness(75%) contrast(90%);"
+              />
+            </button>
+            <!-- Media Dropdown Menu -->
+            {#if showMediaDropdown}
+              <div class="media-dropdown absolute bottom-full left-0 mb-1 w-36 bg-white border border-[#ddd] rounded-lg shadow-lg z-50 overflow-hidden" on:click|stopPropagation>
+                <button
+                  on:click={selectImage}
+                  class="dropdown-item w-full text-left px-3 py-2.5 hover:bg-[#f5f5f5] flex items-center gap-2 text-sm font-medium text-[#333]"
+                  aria-label="Upload image"
+                >
+                  <img src="/icons/icon-image.svg" alt="" class="w-5 h-5 shrink-0" style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);" />
+                  <span>Image</span>
+                </button>
+                <button
+                  on:click={selectVideo}
+                  class="dropdown-item w-full text-left px-3 py-2.5 hover:bg-[#f5f5f5] flex items-center gap-2 text-sm font-medium text-[#333] border-t border-[#eee]"
+                  aria-label="Upload video"
+                >
+                  <img src="/icons/icon-video.svg" alt="" class="w-5 h-5 shrink-0" style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);" />
+                  <span>Video</span>
+                </button>
+              </div>
+            {/if}
+          </div>
+
+          <!-- Text Formatting Buttons -->
+          <button
+            on:click={toggleBold}
+            class="toolbar-icon-btn p-1.5 transition-all"
             aria-label="Bold text"
           >
             <img
               src="/icons/icon-bold.svg"
               alt=""
-              class="w-6 h-6 transition-all"
+              class="w-7 h-7 transition-all"
               style="filter: {isBoldActive ? 'invert(14%) sepia(95%) saturate(3500%) hue-rotate(256deg) brightness(75%) contrast(90%) drop-shadow(0.5px 0 0 rgba(84, 34, 176, 0.6)) drop-shadow(-0.5px 0 0 rgba(84, 34, 176, 0.6)) drop-shadow(0 0.5px 0 rgba(84, 34, 176, 0.6)) drop-shadow(0 -0.5px 0 rgba(84, 34, 176, 0.6))' : 'invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);'};"
             />
           </button>
-          <button 
-            on:click={toggleHeading} 
-            class="p-2 transition-all"
+          <button
+            on:click={toggleHeading}
+            class="toolbar-icon-btn p-1.5 transition-all"
             aria-label="Add subhead"
           >
             <img
               src="/icons/icon-heading.svg"
               alt=""
-              class="w-6 h-6 transition-all"
+              class="w-7 h-7 transition-all"
               style="filter: {isHeadingActive ? 'invert(14%) sepia(95%) saturate(3500%) hue-rotate(256deg) brightness(75%) contrast(90%) drop-shadow(0.5px 0 0 rgba(84, 34, 176, 0.6)) drop-shadow(-0.5px 0 0 rgba(84, 34, 176, 0.6)) drop-shadow(0 0.5px 0 rgba(84, 34, 176, 0.6)) drop-shadow(0 -0.5px 0 rgba(84, 34, 176, 0.6))' : 'invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);'};"
             />
           </button>
-          <button 
-            on:click={openLinkModal} 
-            class="p-2 transition-all"
+          <button
+            on:click={openLinkModal}
+            class="toolbar-icon-btn p-1.5 transition-all"
             aria-label="Add link"
           >
             <img
               src="/icons/icon-link.svg"
               alt=""
-              class="w-6 h-6 transition-all"
+              class="w-7 h-7 transition-all"
               style="filter: {isLinkActive ? 'invert(14%) sepia(95%) saturate(3500%) hue-rotate(256deg) brightness(75%) contrast(90%) drop-shadow(0.5px 0 0 rgba(84, 34, 176, 0.6)) drop-shadow(-0.5px 0 0 rgba(84, 34, 176, 0.6)) drop-shadow(0 0.5px 0 rgba(84, 34, 176, 0.6)) drop-shadow(0 -0.5px 0 rgba(84, 34, 176, 0.6))' : 'invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);'};"
             />
           </button>
-          <button on:click={insertSeparator} class="p-2" aria-label="Add separator">
+          <button on:click={insertSeparator} class="toolbar-icon-btn p-1.5" aria-label="Add separator">
             <img
               src="/icons/icon-separator.svg"
               alt=""
-              class="w-6 h-6"
+              class="w-7 h-7"
               style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);"
             />
           </button>
-          <button 
-            on:click={() => videoFileInput.click()} 
-            class="p-2" 
-            aria-label="Add video"
-            disabled={uploadingVideo}
-          >
-            <img
-              src="/icons/icon-video.svg"
-              alt=""
-              class="w-6 h-6"
-              class:animate-pulse={uploadingVideo}
-              style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);"
-            />
-          </button>
+          
+          <!-- Hidden File Inputs -->
           <input
             bind:this={videoFileInput}
             type="file"
@@ -1019,15 +1068,6 @@
             class="hidden"
             on:change={handleVideoUpload}
           />
-          <button on:click={() => imageFileInput.click()} class="p-2" aria-label="Add image" disabled={uploadingImage}>
-            <img
-              src="/icons/icon-image.svg"
-              alt=""
-              class="w-6 h-6"
-              class:animate-pulse={uploadingImage}
-              style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);"
-            />
-          </button>
           <input
             bind:this={imageFileInput}
             type="file"
@@ -1039,38 +1079,38 @@
 
         <div class="w-px h-6 bg-[#999999] mx-3"></div>
 
-        <div class="flex items-center gap-3">
-          <button on:click={openPreview} class="p-2" aria-label="Preview">
+        <div class="flex items-center gap-2">
+          <button on:click={openPreview} class="toolbar-icon-btn p-1.5" aria-label="Preview">
             <img
               src="/icons/icon-preview.svg"
               alt=""
-              class="w-6 h-6"
+              class="w-7 h-7"
               style="filter: {hexToFilter($teamColors.primary)};"
             />
           </button>
           {#if isPublishedStory}
             <button
               on:click={toggleSaveToolbar}
-              class="p-2 outline-none focus:outline-none"
+              class="toolbar-icon-btn p-1.5 outline-none focus:outline-none"
               aria-label="Save Changes"
             >
               <img
                 src={showSaveToolbar ? '/icons/icon-publish-fill.svg' : '/icons/icon-publish.svg'}
                 alt=""
-                class="w-6 h-6"
+                class="w-7 h-7"
                 style="filter: {hexToFilter($teamColors.primary)};"
               />
             </button>
           {:else}
             <button
               on:click={togglePublishToolbar}
-              class="p-2 outline-none focus:outline-none"
+              class="toolbar-icon-btn p-1.5 outline-none focus:outline-none"
               aria-label="Publish"
             >
               <img
                 src={showPublishToolbar ? '/icons/icon-publish-fill.svg' : '/icons/icon-publish.svg'}
                 alt=""
-                class="w-6 h-6"
+                class="w-7 h-7"
                 style="filter: {hexToFilter($teamColors.primary)};"
               />
             </button>
@@ -1117,6 +1157,49 @@
 
 :global(.animate-fade-in) {
   animation: fadeIn 0.3s ease-in-out forwards;
+}
+
+/* Toolbar icon sizing fix — forces consistent px sizing across all devices/DPR */
+/* Scoped to .toolbar-icon-btn only, so dropdown menu buttons are unaffected */
+:global(.toolbar-wrapper .toolbar-icon-btn) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px !important;
+  min-height: 44px !important;
+  width: 44px !important;
+  height: 44px !important;
+  flex-shrink: 0;
+  font-size: 16px !important;
+}
+
+:global(.toolbar-wrapper .toolbar-icon-btn img) {
+  width: 24px !important;
+  height: 24px !important;
+  display: block;
+  flex-shrink: 0;
+}
+
+:global(.toolbar-wrapper .toolbar-icon-btn:disabled) {
+  opacity: 0.5;
+}
+
+/* Media dropdown menu — ensure items are fully contained, not squeezed */
+:global(.media-dropdown) {
+  min-width: 9rem;
+}
+
+:global(.media-dropdown .dropdown-item) {
+  width: 100%;
+  height: auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  box-sizing: border-box;
+}
+
+:global(.media-dropdown .dropdown-item img) {
+  width: 20px !important;
+  height: 20px !important;
 }
 
   .title-input {

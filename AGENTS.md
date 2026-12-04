@@ -3,7 +3,7 @@
 **Purpose:** Complete technical reference for AI agents implementing StoryFlam.  
 **Audience:** Code leads, developers, AI agents  
 **Status:** Deployed & actively refined  
-**Last Updated:** July 2026
+**Last Updated:** August 2026
 
 ---
 
@@ -70,7 +70,7 @@
 | Publication stream | `src/routes/[courseId]/stream/+page.svelte` |
 | Settings | `src/routes/[courseId]/settings/+page.svelte` |
 | Public share | `src/routes/share/[publicationName]/+page.svelte` |
-| Main editor | `src/components/WriteDrawer.svelte` (Quill-based, ~1300 lines) |
+| Main editor | `src/components/WriteDrawer.svelte` (Quill-based, ~1270 lines, with Quill editor, auto-save, lock management, media uploads) |
 | Publication view | `src/components/PublicationStreamDrawer.svelte` |
 
 ### Tech Stack
@@ -431,18 +431,22 @@ updateStory(id: string, updates: {
 - `getPublished(courseId, authorName)` → All published for journalist
 - `getPublicationStream(courseId, publicationName)` → Published stories, ordered by pin status + timestamp + creation
 - `getStory(id)` → Single story by ID
-- `getPublicationInfo(courseId, publicationName)` → Publication metadata (colors, logo, name)
+- `getPublicationInfo(courseId, publicationName)` → Publication metadata (colors, logo, name); legacy alias: `getTeamInfo()`
 - `getFallbackImageUrl(courseId)` → Default fallback image for stories without featured images
-- `pinStory(storyId)` → Pin story to publication stream
-- `unpinStory(storyId)` → Unpin story from publication stream
+- `publishStory(storyId)` → Publish a single story (sets status='published')
+- `unpublishStory(storyId)` → Unpublish a story (sets status='draft', clears pins)
+- `deleteStory(id)` → Delete single story
+- `deleteStories(ids)` → Batch delete stories
+- `pinStory(id, courseId, publicationName)` → Pin story to publication stream (max 3 per publication); oldest pinned auto-unpins
+- `unpinStory(id)` → Unpin story from publication stream
+- Legacy aliases: `getTeamStream()` for `getPublicationStream()`
 
 ### Pinning Stories
 ```typescript
 // Max 3 pinned stories per publication (enforced in app)
-// Order: pin_index (0=newest) or pin_timestamp DESC
-updateStory(id, { is_pinned: true, pin_timestamp: NOW(), pin_index: 0 })
-
-// When unpinning, reorder remaining pinned stories
+// Order: is_pinned DESC, pin_timestamp DESC, created_at DESC
+// pinStory(id, courseId, publicationName) handles auto-unpinning oldest when limit reached
+// When unpinning, set is_pinned=false, pin_timestamp=null, pin_index=null
 ```
 
 ### Publication Join/Leave
@@ -583,7 +587,8 @@ await logActivity(
   'published',
   journalistName,
   storyId,
-  storyTitle
+  storyTitle,
+  details
 )
 
 // Other actions: 'published', 'unpublished', 'edited', 'pinned', 'unpinned', 'deleted',
@@ -1188,7 +1193,7 @@ getThumbnailUrl(url: string, size: number = 300): string
 - **Story versions/history:** No revision tracking
 
 ### Code Quality
-- **Large components:** `WriteDrawer.svelte` is 1336 lines; difficult to maintain and test. **Mitigation:** Break into smaller sub-components (Editor, ToolBar, Modal, etc.).
+- **Large components:** `WriteDrawer.svelte` is 1269 lines; difficult to maintain and test. **Mitigation:** Break into smaller sub-components (Editor, ToolBar, Modal, etc.).
 - **No unit tests:** No test suite for Svelte components or utility functions. **Mitigation:** Set up Vitest + Svelte Testing Library.
 - **Minimal TypeScript strict mode:** Types are defined but not rigorously enforced. **Mitigation:** Enable `strict: true` in `tsconfig.json`; fix type errors.
 - **Error handling inconsistent:** Some functions use `try-catch`, others use Supabase error objects. **Mitigation:** Create standardized error handling utility.
