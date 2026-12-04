@@ -996,18 +996,18 @@
               <div class="media-dropdown absolute bottom-full left-0 mb-1 w-36 bg-white border border-[#ddd] rounded-lg shadow-lg z-50 overflow-hidden" on:click|stopPropagation>
                 <button
                   on:click={selectImage}
-                  class="dropdown-item w-full text-left px-3 py-2.5 hover:bg-[#f5f5f5] flex items-center gap-2 text-sm font-medium text-[#333]"
+                  class="dropdown-item w-full text-left px-3 py-3 hover:bg-[#f5f5f5] flex items-center gap-3 text-base font-medium text-[#333]"
                   aria-label="Upload image"
                 >
-                  <img src="/icons/icon-image.svg" alt="" class="w-5 h-5 shrink-0" style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);" />
+                  <img src="/icons/icon-image.svg" alt="" class="w-6 h-6 shrink-0" style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);" />
                   <span>Image</span>
                 </button>
                 <button
                   on:click={selectVideo}
-                  class="dropdown-item w-full text-left px-3 py-2.5 hover:bg-[#f5f5f5] flex items-center gap-2 text-sm font-medium text-[#333] border-t border-[#eee]"
+                  class="dropdown-item w-full text-left px-3 py-3 hover:bg-[#f5f5f5] flex items-center gap-3 text-base font-medium text-[#333] border-t border-[#eee]"
                   aria-label="Upload video"
                 >
-                  <img src="/icons/icon-video.svg" alt="" class="w-5 h-5 shrink-0" style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);" />
+                  <img src="/icons/icon-video.svg" alt="" class="w-6 h-6 shrink-0" style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);" />
                   <span>Video</span>
                 </button>
               </div>
