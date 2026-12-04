@@ -56,8 +56,12 @@
   let showLinkModal = false
   let linkInitialText = ''
 
-  // Media delete overlay state
-  let deleteOverlay: { type: 'image' | 'video', element: HTMLElement } | null = null
+  // Media delete overlay state (images only — click-based)
+  let deleteOverlay: { type: 'image', element: HTMLElement } | null = null
+
+  // Video wrappers currently showing Plyr controls (delete button synced to control visibility)
+  let videoWrappersWithControls: HTMLElement[] = []
+  let videoControlsObserver: MutationObserver | null = null
 
   // Plyr cleanup for editor videos
   let cleanupPlyr: (() => void) | null = null
@@ -147,6 +151,57 @@
     if (cleanupPlyr) { cleanupPlyr(); cleanupPlyr = null }
     await tick()
     cleanupPlyr = await initPlyrInContainer(editorContainer)
+    startVideoControlsObserver()
+  }
+
+  // Tracks which video wrappers currently have visible Plyr controls so a
+  // matching delete (×) button can be shown/hidden in sync, the same way
+  // images always show a delete button on tap.
+  function startVideoControlsObserver() {
+    if (videoControlsObserver) { videoControlsObserver.disconnect(); videoControlsObserver = null }
+    if (!editorContainer) return
+
+    const updateControlsState = () => {
+      if (!editorContainer) return
+      const wrappers = Array.from(editorContainer.querySelectorAll('.ql-video-wrapper')) as HTMLElement[]
+      videoWrappersWithControls = wrappers.filter((wrapper) => {
+        const plyrEl = wrapper.querySelector('.plyr')
+        if (!plyrEl) return false
+        // Plyr toggles this class off/on as controls show/hide
+        return !plyrEl.classList.contains('plyr--hide-controls')
+      })
+    }
+
+    videoControlsObserver = new MutationObserver(() => {
+      updateControlsState()
+    })
+    videoControlsObserver.observe(editorContainer, {
+      attributes: true,
+      attributeFilter: ['class'],
+      subtree: true,
+      childList: true
+    })
+
+    // Initial check in case controls are already visible (e.g. just uploaded)
+    updateControlsState()
+  }
+
+  function stopVideoControlsObserver() {
+    if (videoControlsObserver) {
+      videoControlsObserver.disconnect()
+      videoControlsObserver = null
+    }
+    videoWrappersWithControls = []
+  }
+
+  function deleteVideo(wrapperElement: HTMLElement) {
+    if (!quillInstance) return
+    const blot = quillInstance.constructor.find(wrapperElement)
+    if (blot) {
+      blot.remove()
+      scheduleAutoSave()
+    }
+    videoWrappersWithControls = videoWrappersWithControls.filter((w) => w !== wrapperElement)
   }
 
   async function initQuill() {
@@ -302,6 +357,7 @@
     stopPeriodicAutoSave()
     clearLockRefreshTimer()
     if (cleanupPlyr) { cleanupPlyr(); cleanupPlyr = null }
+    stopVideoControlsObserver()
     
     if (window.visualViewport) {
       window.visualViewport.removeEventListener('resize', handleViewportResize)
@@ -742,8 +798,11 @@
   function handleMediaClick(e: MouseEvent) {
     const target = e.target as HTMLElement
     const img = target.closest('img') as HTMLImageElement
-    
-    // Only show delete overlay for images, not videos (Plyr player needs to work)
+
+    // Images: click toggles a delete overlay positioned over the image.
+    // Videos: handled separately — their delete (×) button is synced to
+    // Plyr's own control visibility via videoWrappersWithControls, so
+    // clicking the video is left free to control Plyr playback.
     if (img && img.closest('.ql-editor')) {
       e.preventDefault()
       deleteOverlay = {
@@ -988,7 +1047,7 @@
            }}
          ></div>
 
-         <!-- Media Delete Button -->
+         <!-- Media Delete Button (image) -->
          {#if deleteOverlay}
            <button
              on:click={deleteMedia}
@@ -999,6 +1058,18 @@
              <img src="/icons/icon-close.svg" alt="" class="w-4 h-4 invert" />
            </button>
          {/if}
+
+         <!-- Media Delete Buttons (video) — shown in sync with Plyr controls visibility -->
+         {#each videoWrappersWithControls as wrapper (wrapper)}
+           <button
+             on:click|stopPropagation={() => deleteVideo(wrapper)}
+             class="absolute w-8 h-8 rounded-full flex items-center justify-center z-50 transition-opacity"
+             style="top: {wrapper.offsetTop + 10}px; left: {wrapper.offsetLeft + wrapper.offsetWidth - 42}px; background-color: #777777;"
+             aria-label="Delete video"
+           >
+             <img src="/icons/icon-close.svg" alt="" class="w-4 h-4 invert" />
+           </button>
+         {/each}
 
          <!-- Video Upload Error/Retry Card -->
          {#if videoUploadError}
