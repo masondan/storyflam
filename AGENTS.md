@@ -698,12 +698,7 @@ async function initQuill() {
   quillInstance = new Quill(quillContainer, {
     theme: 'snow',  // Snow theme (toolbar visible)
     modules: {
-      toolbar: [
-        ['bold', 'italic', 'underline'],
-        [{ 'header': 2 }],
-        [{ 'list': 'ordered'}, { 'list': 'bullet' }],
-        ['image', 'video', 'link']
-      ]
+      toolbar: false  // Custom toolbar below editor
     },
     placeholder: 'Tell your story...'
   })
@@ -713,13 +708,18 @@ async function initQuill() {
 const content = quillInstance.root.innerHTML
 ```
 
-**Toolbar Features:**
+**Toolbar Features (Custom Implementation):**
+- Add button (purple, icon-add-fill.svg) with dropdown: Image / Video
 - Bold, italic, underline text formatting
 - Heading (H2)
-- Ordered and unordered lists
-- Image upload (via Cloudinary)
-- Video upload (via Cloudinary)
-- Links
+- Link insertion
+- Separator (horizontal rule)
+- Preview & Publish buttons (right side)
+
+**Toolbar Sizing Fix:**
+- Icon buttons use fixed `px` sizing (44×44px, 24px icons) via `.toolbar-icon-btn` class
+- Prevents DPR/font inheritance scaling issues across iOS/Android devices
+- Dropdown menu items properly scoped to avoid squeeze from global button rules
 
 ### Content Storage Format (Quill)
 ```javascript

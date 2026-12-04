@@ -9,7 +9,7 @@
     teamColors,
     showNotification
   } from '$lib/stores'
-  import { uploadImage, getOptimizedUrl, uploadVideo, getOptimizedVideoUrl, compressImage, MAX_IMAGE_FILE_SIZE, ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES } from '$lib/cloudinary'
+  import { uploadImage, getOptimizedUrl, uploadVideo, getOptimizedVideoUrl, compressImage, uploadVideoChunked, MAX_IMAGE_FILE_SIZE, ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES, type ChunkedUploadState } from '$lib/cloudinary'
   import { createStory, updateStory, publishStory, acquireLock, releaseLock, refreshLock } from '$lib/stories'
   import { logActivity } from '$lib/activity'
   import { renderContent } from '$lib/content'
@@ -34,6 +34,10 @@
   let quillInstance: any = null
   let uploadingVideo = false
   let uploadingImage = false
+  let videoUploadProgress = 0
+  let videoUploadError: { placeholderId: string; message: string } | null = null
+  let videoUploadState: ChunkedUploadState | null = null
+  let currentVideoFile: File | null = null
 
   // Lock state
   let isLocked = false
@@ -462,128 +466,205 @@
     }
     
     uploadingVideo = true
+    videoUploadProgress = 0
+    videoUploadError = null
+    currentVideoFile = file
     
     try {
       // Get current cursor position before we insert anything
       const range = quillInstance.getSelection(true)
       
-      // DEBUG: Log initial state
-      let initialVideos = quillInstance.root.querySelectorAll('[data-video-url]')
-      console.log(`[Video Upload] BEFORE insert: ${initialVideos.length} video elements`)
-      
-      // Insert a placeholder shimmer at the cursor position
-      // Use a video URL as placeholder to maintain type consistency
+      // Insert a placeholder at the cursor position
       const placeholderId = `video-placeholder-${Date.now()}`
       quillInstance.insertEmbed(range.index, 'cloudinary-video', placeholderId)
-      // Block embeds automatically create newlines; just move cursor after the embed
       quillInstance.setSelection(range.index + 1)
       
-      // Placeholder inserted, now awaiting upload completion
-      
-      // DEBUG: Log how many video wrappers exist
-      const allVideos = quillInstance.root.querySelectorAll('[data-video-url]')
-      console.log(`[Video Upload] AFTER insert: ${allVideos.length} video elements`)
-      allVideos.forEach((v, i) => {
-        const dataUrl = v.getAttribute('data-video-url')
-        const sourceUrl = v.querySelector('source')?.getAttribute('src')
-        console.log(`  Video ${i}:`)
-        console.log(`    data-video-url="${dataUrl}"`)
-        console.log(`    <source src="${sourceUrl}">`)
-        console.log(`    classes="${v.className}"`)
-      })
-      
-      // Upload in the background
-      const result = await uploadVideo(file)
+      // Upload with progress tracking
+      const result = await uploadVideoChunked(
+        file,
+        (progress) => {
+          videoUploadProgress = progress
+        },
+        videoUploadState
+      )
       
       if (result.error) {
-        // Remove placeholder and show error
-        const toDelete = quillInstance.root.querySelector(`[data-video-url="${placeholderId}"]`)
-        if (toDelete) {
-          toDelete.remove()
+        // Store error state for retry
+        videoUploadError = {
+          placeholderId,
+          message: result.error
         }
-        showNotification('error', result.error)
+        // Keep placeholder visible for retry
       } else if (result.url) {
-       // Replace the placeholder with the actual video URL
-       const placeholderNode = quillInstance.root.querySelector(`[data-video-url="${placeholderId}"]`)
-       console.log(`[Video Upload] Upload complete. Found placeholder node:`, !!placeholderNode)
-       if (placeholderNode) {
-         const video = placeholderNode.querySelector('video')
-         console.log(`[Video Upload] Found video element:`, !!video)
-         
-         // Update the dataset to the real URL
-         placeholderNode.dataset.videoUrl = result.url
-         console.log(`[Video Upload] Updated data-video-url to: ${result.url}`)
-         
-         // Create source element if it doesn't exist (it won't for placeholders)
-         let sourceElement = placeholderNode.querySelector('source')
-         if (!sourceElement && video) {
-           sourceElement = document.createElement('source')
-           sourceElement.setAttribute('type', 'video/mp4')
-           video.appendChild(sourceElement)
-         }
-         
-         // Update the source URL
-         if (sourceElement) {
-           sourceElement.setAttribute('src', getOptimizedVideoUrl(result.url))
-         }
-         
-         // Initialize Plyr on just this video instead of scanning entire editor
-         if (video) {
-           await tick()
-           const Plyr = (await import('plyr')).default
-           try {
-             const player = new Plyr(video, {
-               controls: ['play-large', 'play', 'progress', 'current-time', 'mute', 'volume', 'fullscreen']
-             })
-             
-             // Hide Plyr controls until video is ready
-             const plyrWrapper = video.closest('.plyr')
-             if (plyrWrapper) {
-               plyrWrapper.style.opacity = '0'
-               plyrWrapper.style.pointerEvents = 'none'
-             }
-             
-             // Show when ready
-             const onCanPlay = () => {
-               video.style.pointerEvents = 'auto'
-               video.classList.remove('opacity-0')
-               video.classList.add('animate-fade-in')
-               if (plyrWrapper) {
-                 plyrWrapper.style.opacity = '1'
-                 plyrWrapper.style.pointerEvents = 'auto'
-               }
-               video.removeEventListener('canplay', onCanPlay)
-             }
-             
-             video.addEventListener('canplay', onCanPlay)
-             video.addEventListener('error', onCanPlay, { once: true })
-           } catch (err) {
-             console.error('[Plyr] Failed to initialize:', err)
-           }
-         }
-       }
-       
-       // DEBUG: Final state
-       const finalVideos = quillInstance.root.querySelectorAll('[data-video-url]')
-       console.log(`[Video Upload] AFTER update: ${finalVideos.length} video elements`)
-       finalVideos.forEach((v, i) => {
-         const dataUrl = v.getAttribute('data-video-url')
-         const sourceUrl = v.querySelector('source')?.getAttribute('src')
-         console.log(`  Video ${i}:`)
-         console.log(`    data-video-url="${dataUrl}"`)
-         console.log(`    <source src="${sourceUrl}">`)
-         console.log(`    classes="${v.className}"`)
-       })
-       
-       scheduleAutoSave()
-       }
-       } catch {
-       showNotification('error', 'Failed to upload video')
-       }
-       
-       uploadingVideo = false
-       input.value = ''
-       }
+        // Replace the placeholder with the actual video URL
+        const placeholderNode = quillInstance.root.querySelector(`[data-video-url="${placeholderId}"]`)
+        if (placeholderNode) {
+          const video = placeholderNode.querySelector('video')
+          
+          // Update the dataset to the real URL
+          placeholderNode.dataset.videoUrl = result.url
+          
+          // Create source element if it doesn't exist
+          let sourceElement = placeholderNode.querySelector('source')
+          if (!sourceElement && video) {
+            sourceElement = document.createElement('source')
+            sourceElement.setAttribute('type', 'video/mp4')
+            video.appendChild(sourceElement)
+          }
+          
+          // Update the source URL
+          if (sourceElement) {
+            sourceElement.setAttribute('src', getOptimizedVideoUrl(result.url))
+          }
+          
+          // Initialize Plyr on just this video
+          if (video) {
+            await tick()
+            const Plyr = (await import('plyr')).default
+            try {
+              const player = new Plyr(video, {
+                controls: ['play-large', 'play', 'progress', 'current-time', 'mute', 'volume', 'fullscreen']
+              })
+              
+              // Hide Plyr controls until video is ready
+              const plyrWrapper = video.closest('.plyr')
+              if (plyrWrapper) {
+                plyrWrapper.style.opacity = '0'
+                plyrWrapper.style.pointerEvents = 'none'
+              }
+              
+              // Show when ready
+              const onCanPlay = () => {
+                video.style.pointerEvents = 'auto'
+                video.classList.remove('opacity-0')
+                video.classList.add('animate-fade-in')
+                if (plyrWrapper) {
+                  plyrWrapper.style.opacity = '1'
+                  plyrWrapper.style.pointerEvents = 'auto'
+                }
+                video.removeEventListener('canplay', onCanPlay)
+              }
+              
+              video.addEventListener('canplay', onCanPlay)
+              video.addEventListener('error', onCanPlay, { once: true })
+            } catch (err) {
+              console.error('[Plyr] Failed to initialize:', err)
+            }
+          }
+        }
+        
+        videoUploadError = null
+        scheduleAutoSave()
+      }
+    } catch (err) {
+      console.error('Video upload error:', err)
+      videoUploadError = {
+        placeholderId: `video-placeholder-${Date.now()}`,
+        message: 'Upload failed'
+      }
+    } finally {
+      uploadingVideo = false
+      input.value = ''
+    }
+  }
+
+  async function retryVideoUpload(placeholderId: string) {
+    if (!videoUploadError || !quillInstance || !currentVideoFile) return
+    
+    uploadingVideo = true
+    videoUploadProgress = 0
+    
+    try {
+      // Find the placeholder node
+      const placeholderNode = quillInstance.root.querySelector(`[data-video-url="${placeholderId}"]`)
+      if (!placeholderNode) return
+      
+      // Retry upload with stored file and existing state
+      const result = await uploadVideoChunked(
+        currentVideoFile,
+        (progress) => {
+          videoUploadProgress = progress
+        },
+        videoUploadState
+      )
+      
+      if (result.error) {
+        videoUploadError = {
+          placeholderId,
+          message: result.error
+        }
+      } else if (result.url) {
+        const video = placeholderNode.querySelector('video')
+        placeholderNode.dataset.videoUrl = result.url
+        
+        let sourceElement = placeholderNode.querySelector('source')
+        if (!sourceElement && video) {
+          sourceElement = document.createElement('source')
+          sourceElement.setAttribute('type', 'video/mp4')
+          video.appendChild(sourceElement)
+        }
+        
+        if (sourceElement) {
+          sourceElement.setAttribute('src', getOptimizedVideoUrl(result.url))
+        }
+        
+        if (video) {
+          await tick()
+          const Plyr = (await import('plyr')).default
+          try {
+            const player = new Plyr(video, {
+              controls: ['play-large', 'play', 'progress', 'current-time', 'mute', 'volume', 'fullscreen']
+            })
+            
+            const plyrWrapper = video.closest('.plyr')
+            if (plyrWrapper) {
+              plyrWrapper.style.opacity = '0'
+              plyrWrapper.style.pointerEvents = 'none'
+            }
+            
+            const onCanPlay = () => {
+              video.style.pointerEvents = 'auto'
+              video.classList.remove('opacity-0')
+              video.classList.add('animate-fade-in')
+              if (plyrWrapper) {
+                plyrWrapper.style.opacity = '1'
+                plyrWrapper.style.pointerEvents = 'auto'
+              }
+              video.removeEventListener('canplay', onCanPlay)
+            }
+            
+            video.addEventListener('canplay', onCanPlay)
+            video.addEventListener('error', onCanPlay, { once: true })
+          } catch (err) {
+            console.error('[Plyr] Failed to initialize:', err)
+          }
+        }
+        
+        videoUploadError = null
+        scheduleAutoSave()
+      }
+    } catch (err) {
+      console.error('Retry error:', err)
+      videoUploadError = {
+        placeholderId,
+        message: 'Retry failed'
+      }
+    } finally {
+      uploadingVideo = false
+    }
+  }
+
+  function cancelVideoUpload(placeholderId: string) {
+    if (!quillInstance) return
+    const toDelete = quillInstance.root.querySelector(`[data-video-url="${placeholderId}"]`)
+    if (toDelete) {
+      toDelete.remove()
+    }
+    videoUploadError = null
+    uploadingVideo = false
+    videoUploadProgress = 0
+    currentVideoFile = null
+  }
 
   // Bottom toolbar formatting functions
   function toggleMediaDropdown(event: Event) {
@@ -829,7 +910,7 @@
      on:click={() => { if (showMediaDropdown) showMediaDropdown = false }}
    >
     <!-- Header -->
-    <header class="flex items-center justify-between px-4 py-3 shrink-0 border-b border-[#efefef]">
+    <header class="flex items-center justify-between px-4 py-3 shrink-0 border-b border-[#efefef] relative">
       <button
         on:click={closeDrawer}
         class="w-8 h-8 rounded-full bg-[#efefef] flex items-center justify-center"
@@ -848,20 +929,28 @@
           {#if uploadingImage}
             <span>Uploading image</span>
           {:else if uploadingVideo}
-            <span>Uploading video</span>
+            <span>Uploading video <span class="tabular-nums">{videoUploadProgress}%</span></span>
           {:else if saving}
             <span>Saving</span>
           {:else if lastSavedTime}
             <span>{formatTimeAgo(lastSavedTime)}</span>
           {/if}
         </div>
-        {#if uploadingImage || uploadingVideo || saving}
+        {#if (uploadingImage || saving) && !uploadingVideo}
           <svg class="w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
           </svg>
         {/if}
       </div>
+      
+      <!-- Progress bar for video upload -->
+      {#if uploadingVideo}
+        <div
+          class="absolute bottom-0 left-0 h-0.5 transition-all duration-200 ease-out"
+          style="width: {videoUploadProgress}%; background-color: #{$teamColors.primary};"
+        ></div>
+      {/if}
       </header>
 
       <!-- Content -->
@@ -909,6 +998,34 @@
            >
              <img src="/icons/icon-close.svg" alt="" class="w-4 h-4 invert" />
            </button>
+         {/if}
+
+         <!-- Video Upload Error/Retry Card -->
+         {#if videoUploadError}
+           <div class="absolute inset-0 flex items-center justify-center bg-black/20 rounded-lg z-40">
+             <div class="bg-white rounded-lg p-6 max-w-xs mx-4 shadow-lg">
+               <div class="mb-4">
+                 <h3 class="font-semibold text-[#333333] mb-1">Upload failed</h3>
+                 <p class="text-sm text-[#666666]">{videoUploadError.message}</p>
+               </div>
+               <div class="flex gap-2">
+                 <button
+                   on:click={() => retryVideoUpload(videoUploadError.placeholderId)}
+                   class="flex-1 px-4 py-2 rounded-lg font-medium text-white transition-all"
+                   style="background-color: #{$teamColors.primary};"
+                   disabled={uploadingVideo}
+                 >
+                   {uploadingVideo ? 'Retrying...' : 'Retry'}
+                 </button>
+                 <button
+                   on:click={() => cancelVideoUpload(videoUploadError.placeholderId)}
+                   class="flex-1 px-4 py-2 rounded-lg font-medium text-[#666666] bg-[#f0f0f0] hover:bg-[#e0e0e0] transition-all"
+                 >
+                   Cancel
+                 </button>
+               </div>
+             </div>
+           </div>
          {/if}
       </div>
 
@@ -1146,6 +1263,12 @@
 {/if}
 
 <style>
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  display: inline-block;
+  min-width: 2.5ch;
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;
