@@ -1,0 +1,401 @@
+# Carousel Upload Feature: Implementation Handoff
+
+## Overview
+Add gallery carousel upload to StoryFlam story editor. Users select multiple images sequentially with numbered badges, then render as swipeable carousel in published view.
+
+**Est. Total: 5–9 hours | MVP Target: Phases 1–3**
+
+---
+
+## Architecture Decision: Modals as Siblings
+
+**Current:** `WriteDrawer.svelte` is 1,270 lines. Extracting all modals as siblings prevents further bloat.
+
+**New Structure:**
+```
+src/routes/[courseId]/home/+page.svelte
+├── WriteDrawer.svelte (core editor only, ~900 lines after extraction)
+├── CarouselSelectModal.svelte (sibling modal)
+├── LinkModal.svelte (extract from WriteDrawer)
+├── YouTubeModal.svelte (extract from WriteDrawer)
+└── [any future modals]
+```
+
+**Benefits:**
+- WriteDrawer stays focused on editing logic
+- Modals reusable across routes (Stream page, etc.)
+- Easier to test/maintain
+- Clear responsibility boundaries
+
+---
+
+## Data Structure
+
+### Carousel Block Type
+```typescript
+interface CarouselBlock {
+  type: 'carousel'
+  images: Array<{
+    url: string              // Cloudinary secure_url
+    width: number            // Original dimensions
+    height: number
+    caption?: string         // Optional image caption
+    publicId?: string        // Cloudinary public_id (for deletion)
+  }>
+}
+```
+
+### Storage in story.content
+```typescript
+{
+  blocks: [
+    { type: 'paragraph', text: '...' },
+    {
+      type: 'carousel',
+      images: [
+        { url: 'https://...image1.jpg', width: 1920, height: 1080, caption: 'Scene 1' },
+        { url: 'https://...image2.jpg', width: 1920, height: 1080 }
+      ]
+    },
+    { type: 'paragraph', text: '...' }
+  ]
+}
+```
+
+---
+
+## Phase 1: Carousel Selection Modal (2–3 hours)
+
+**File:** `src/components/CarouselSelectModal.svelte`
+
+### Responsibilities
+- Display gallery of available images (pre-prepared or fetch from Cloudinary)
+- Track user selections with number badges (1, 2, 3...)
+- Show selected images in order at bottom
+- Emit final selection array on "Done"
+
+### Key Features
+```svelte
+<!-- Gallery Grid -->
+{#each gallery as image (image.publicId)}
+  <div class="relative">
+    <img src={image.url} />
+    <!-- Empty circle if not selected -->
+    <!-- Number badge if selected (1, 2, etc) -->
+  </div>
+{/each}
+
+<!-- Selected Images Preview -->
+<div class="selected-preview">
+  {#each selected as (image, index) (image.publicId)}
+    <div>{index + 1}: {image.name}</div>
+  {/each}
+</div>
+
+<!-- Done Button -->
+<button on:click={() => dispatch('select', selected)}>Done</button>
+```
+
+### Props
+- `gallery: Image[]` — Available images to select from
+- `maxSelect?: number = 10` — Limit carousel size
+
+### Events
+- `select: { images: CarouselImage[] }` — Emitted on Done
+
+### Notes
+- 4–6 images per row (responsive grid)
+- Tap circle → add to selection (numbered)
+- Tap number badge → remove from selection
+- No drag-reorder (as designed)
+
+---
+
+## Phase 2: Carousel Viewer Component (1–2 hours)
+
+**File:** `src/components/CarouselViewer.svelte`
+
+### Responsibilities
+- Render horizontal scrolling carousel
+- Display dot navigation
+- Handle click-to-scroll and swipe detection
+- Lazy-load images
+
+### Key Features
+```svelte
+<!-- Carousel Container (scroll-snap) -->
+<div class="carousel-scroll-snap">
+  {#each images as image (image.publicId)}
+    <img src={getOptimizedUrl(image.url)} loading="lazy" />
+    {#if image.caption}
+      <p class="caption">{image.caption}</p>
+    {/if}
+  {/each}
+</div>
+
+<!-- Dot Navigation -->
+<div class="carousel-dots">
+  {#each images as (_, index) (index)}
+    <button
+      class:active={currentSlide === index}
+      on:click={() => scrollToSlide(index)}
+    />
+  {/each}
+</div>
+```
+
+### Props
+- `images: CarouselImage[]` — Array of images with metadata
+- `autoScroll?: boolean = false` — Optional auto-advance
+
+### CSS
+```css
+.carousel-scroll-snap {
+  overflow-x: scroll;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+}
+.carousel-scroll-snap > img {
+  scroll-snap-align: start;
+  width: 100vw;         /* Mobile: full width */
+  height: auto;
+  max-width: 1000px;    /* Desktop: constrained */
+}
+```
+
+### Mobile Touch
+- CSS scroll-snap handles 90% of UX
+- Optional: Swipe detection via Svelte pointer events (nice-to-have for Phase 4)
+
+### Notes
+- Responsive: 100vw mobile, constrained desktop
+- Cloudinary `w_auto,f_auto` for optimization
+- Lazy-load images in viewport (Intersection Observer pattern)
+
+---
+
+## Phase 3: WriteDrawer Integration (1–2 hours)
+
+### 3a. Extract Existing Modals (30 min)
+
+**Move out of WriteDrawer:**
+- `LinkModal.svelte` → sibling component
+- `YouTubeModal.svelte` → sibling component
+
+**Update WriteDrawer imports:**
+```typescript
+// OLD:
+// LinkModal, YouTubeModal defined inside WriteDrawer
+
+// NEW:
+import LinkModal from './LinkModal.svelte'
+import YouTubeModal from './YouTubeModal.svelte'
+import CarouselSelectModal from './CarouselSelectModal.svelte'
+```
+
+**Update WriteDrawer event handlers:**
+```typescript
+// LinkModal
+let showLinkModal = false
+let linkModalCallback: (url: string) => void
+
+// YouTubeModal
+let showYouTubeModal = false
+let youtubeModalCallback: (url: string) => void
+
+// CarouselSelectModal (new)
+let showCarouselModal = false
+let carouselModalCallback: (images: CarouselImage[]) => void
+```
+
+### 3b. Add Carousel to Add Dropdown (30 min)
+
+**Current Add button dropdown:**
+```
+├── Image
+└── Video
+```
+
+**New dropdown:**
+```
+├── Image
+├── Video
+└── Carousel (NEW)
+```
+
+**Handler:**
+```typescript
+function openCarouselModal() {
+  showCarouselModal = true
+  carouselModalCallback = (images) => {
+    insertCarouselBlock(images)
+    showCarouselModal = false
+  }
+}
+
+function insertCarouselBlock(images: CarouselImage[]) {
+  const block = {
+    type: 'carousel',
+    images: images
+  }
+  
+  // Add to Quill or legacy blocks based on current format
+  if (useQuill) {
+    // Insert HTML representation: carousel div with image gallery
+  } else {
+    // Add to legacy blocks array
+    editingStory.loadStory({ content: { blocks: [...currentBlocks, block] } })
+  }
+  
+  editingStory.markDirty()
+}
+```
+
+### 3c. Component Hierarchy in Home Page
+
+```svelte
+<!-- src/routes/[courseId]/home/+page.svelte -->
+<WriteDrawer bind:open={writeDrawerOpen} />
+<LinkModal
+  bind:open={showLinkModal}
+  on:select={(e) => handleLinkInsert(e.detail)}
+/>
+<YouTubeModal
+  bind:open={showYouTubeModal}
+  on:select={(e) => handleYouTubeInsert(e.detail)}
+/>
+<CarouselSelectModal
+  bind:open={showCarouselModal}
+  gallery={availableImages}
+  on:select={(e) => handleCarouselInsert(e.detail)}
+/>
+```
+
+---
+
+## Phase 4: Content Rendering & Export (1 hour)
+
+### 4a. Update `src/lib/content.ts`
+
+**Update `renderContent()` to handle carousel block:**
+```typescript
+function renderContent(content: Content, primaryColor: string): string {
+  if (content.html) {
+    return content.html
+  }
+
+  return content.blocks?.map(block => {
+    switch (block.type) {
+      case 'carousel':
+        return `
+          <div class="carousel-container">
+            ${block.images.map((img, i) => `
+              <figure data-carousel-slide="${i}">
+                <img src="${getOptimizedUrl(img.url)}" />
+                ${img.caption ? `<figcaption>${img.caption}</figcaption>` : ''}
+              </figure>
+            `).join('')}
+          </div>
+        `
+      // ... existing cases ...
+      default:
+        return ''
+    }
+  }).join('')
+}
+```
+
+### 4b. Update `contentToPlainText()` for exports
+
+```typescript
+case 'carousel':
+  return `\n[Carousel: ${block.images.length} images]\n${block.images.map((img, i) => `  ${i + 1}. ${img.caption || 'Image'}`).join('\n')}\n`
+```
+
+### 4c. Rendering in Published View
+
+In `StoryReaderDrawer.svelte` or public share page:
+```svelte
+<div class="story-content">
+  {@html renderContent(story.content, primaryColor)}
+</div>
+```
+
+The carousel will render as `<div class="carousel-container">` with image figures.
+
+---
+
+## Testing Checklist
+
+### Phase 1–2 (Selection + Viewer)
+- [ ] Gallery displays 4–6 images per row
+- [ ] Tapping circle adds number badge
+- [ ] Tapping number removes from selection
+- [ ] Selected images display at bottom in order
+- [ ] Done button emits correct array
+- [ ] Carousel scrolls smoothly (iOS + Android)
+- [ ] Dot indicators update on scroll
+- [ ] Click dot → scrolls to correct position
+- [ ] Images lazy-load in viewport
+
+### Phase 3 (Integration)
+- [ ] Carousel option appears in Add dropdown
+- [ ] Modal opens/closes correctly
+- [ ] Selected images insert as block
+- [ ] Block saves to story.content
+- [ ] WriteDrawer line count reduced (~370 lines)
+
+### Phase 4 (Rendering)
+- [ ] Carousel renders in preview
+- [ ] Carousel renders in published view
+- [ ] Text export shows image count
+- [ ] PDF export shows images list
+
+### Device Testing
+- [ ] iPhone 12/14/15 (iOS)
+- [ ] Android (Samsung/Pixel)
+- [ ] Desktop (Chrome/Safari)
+- [ ] Landscape orientation
+
+---
+
+## Files to Create/Modify
+
+| File | Action | Effort |
+|------|--------|--------|
+| `src/components/CarouselSelectModal.svelte` | CREATE | 2–3h |
+| `src/components/CarouselViewer.svelte` | CREATE | 1–2h |
+| `src/components/LinkModal.svelte` | EXTRACT from WriteDrawer | 15 min |
+| `src/components/YouTubeModal.svelte` | EXTRACT from WriteDrawer | 15 min |
+| `src/components/WriteDrawer.svelte` | REFACTOR (remove modals, add carousel button) | 1h |
+| `src/lib/content.ts` | UPDATE renderContent() | 30 min |
+| `src/routes/[courseId]/home/+page.svelte` | UPDATE (render all modals as siblings) | 15 min |
+| `src/lib/types.ts` | ADD CarouselBlock interface | 10 min |
+
+---
+
+## MVP Deliverables
+
+**Phase 1–3 (5–7 hours):**
+- ✅ Select images with numbering
+- ✅ Render horizontal carousel with dot nav
+- ✅ Integrate into WriteDrawer
+- ✅ Save carousel block to story
+- ✅ Render carousel in published view
+
+**Phase 4 (Optional for V1):**
+- 🔲 Swipe gesture detection
+- 🔲 Auto-scroll carousel
+- 🔲 Drag-reorder (out of scope)
+
+---
+
+## Notes for Developer
+
+1. **Gallery source:** Decide where images come from (pre-uploaded to Cloudinary course folder, or fetch user's recent uploads)
+2. **Image validation:** Add file size checks before upload
+3. **Accessibility:** Ensure dot nav has ARIA labels for screen readers
+4. **Performance:** Use Cloudinary `w_auto,f_auto` for all carousel images
+5. **Backwards compat:** Carousel block is new; legacy stories won't have it. Rendering gracefully handles empty carousel.
+
+---

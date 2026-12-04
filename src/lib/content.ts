@@ -100,6 +100,10 @@ export function contentToPlainText(content: Story['content']): string {
 			.replace(/<\/h[1-6]>/gi, '\n\n')
 			.replace(/<\/li>/gi, '\n')
 			.replace(/<hr\s*\/?>/gi, '\n---\n')
+			.replace(/<div class="sf-carousel-wrapper"[^>]*data-carousel-images="([^"]*)"[^>]*>/gi, (_match, json) => {
+				const count = countCarouselImages(json)
+				return `\n[Carousel: ${count} ${count === 1 ? 'image' : 'images'}]\n`
+			})
 			.replace(/<img[^>]*>/gi, '')
 			.replace(/<video[^>]*>.*?<\/video>/gi, '')
 			.replace(/<[^>]+>/g, '')
@@ -152,4 +156,19 @@ export function contentToPlainText(content: Story['content']): string {
 
 function stripHtml(text: string): string {
 	return text.replace(/<[^>]+>/g, '')
+}
+
+/**
+ * Counts images in a serialized carousel's data-carousel-images JSON
+ * attribute. The attribute value is HTML-escaped (quotes become &quot;)
+ * when read back from innerHTML, so decode before parsing.
+ */
+function countCarouselImages(escapedJson: string): number {
+	try {
+		const decoded = escapedJson.replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+		const parsed = JSON.parse(decoded)
+		return Array.isArray(parsed) ? parsed.length : 0
+	} catch {
+		return 0
+	}
 }

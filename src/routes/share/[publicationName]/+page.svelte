@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { page } from '$app/stores'
   import { supabase } from '$lib/supabase'
   import { getOptimizedUrl, getThumbnailUrl } from '$lib/cloudinary'
   import { renderContent } from '$lib/content'
+  import { initCarouselsInContainer } from '$lib/carousel-init'
   import type { Publication, Story, ContentBlock } from '$lib/types'
 
   let team: Publication | null = null
@@ -11,6 +12,8 @@
   let loading = true
   let error = ''
   let selectedStory: Story | null = null
+  let storyContentContainer: HTMLElement
+  let cleanupCarousels: (() => void) | null = null
 
   $: publicationName = decodeURIComponent($page.params.publicationName || '')
   $: primaryColor = team?.primary_color || '5422b0'
@@ -89,10 +92,20 @@
   }
 
   function closeStory() {
+    if (cleanupCarousels) { cleanupCarousels(); cleanupCarousels = null }
     selectedStory = null
   }
 
+  $: if (selectedStory) {
+    initStoryCarousels()
+  }
 
+  async function initStoryCarousels() {
+    if (cleanupCarousels) { cleanupCarousels(); cleanupCarousels = null }
+    await tick()
+    if (!storyContentContainer) return
+    cleanupCarousels = initCarouselsInContainer(storyContentContainer)
+  }
 </script>
 
 <svelte:head>
@@ -165,7 +178,7 @@
           </figure>
         {/if}
         
-        <div class="story-content">
+        <div class="story-content" bind:this={storyContentContainer}>
           {@html renderContent(selectedStory.content, primaryColor)}
         </div>
       </article>
@@ -322,5 +335,104 @@
     border-top: 1px solid #999999;
     width: 50%;
     margin: 1.5rem auto;
+  }
+
+  /* Carousel — static scroll-snap markup shared across all read views */
+  .story-content :global(.sf-carousel-wrapper) {
+    margin: 1rem 0;
+    position: relative;
+  }
+
+  .story-content :global(.sf-carousel) {
+    position: relative;
+  }
+
+  /* Desktop-only chevron navigation; mobile relies on swipe/scroll-snap */
+  .story-content :global(.sf-carousel-chevron) {
+    display: none;
+  }
+
+  @media (min-width: 768px) {
+    .story-content :global(.sf-carousel-chevron) {
+      display: flex;
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 36px;
+      height: 36px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9999px;
+      background: rgba(0, 0, 0, 0.45);
+      border: none;
+      padding: 0;
+      z-index: 10;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    .story-content :global(.sf-carousel:hover .sf-carousel-chevron) {
+      opacity: 1;
+    }
+
+    .story-content :global(.sf-carousel-chevron img) {
+      width: 18px;
+      height: 18px;
+      filter: invert(1);
+    }
+
+    .story-content :global(.sf-carousel-prev) {
+      left: 10px;
+    }
+
+    .story-content :global(.sf-carousel-next) {
+      right: 10px;
+    }
+  }
+
+  .story-content :global(.sf-carousel-track) {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 0.5rem;
+    scrollbar-width: none;
+  }
+
+  .story-content :global(.sf-carousel-track::-webkit-scrollbar) {
+    display: none;
+  }
+
+  .story-content :global(.sf-carousel-slide) {
+    flex: 0 0 100%;
+    scroll-snap-align: start;
+  }
+
+  .story-content :global(.sf-carousel-slide img) {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 0.5rem;
+    margin: 0;
+  }
+
+  .story-content :global(.sf-carousel-dots) {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 0.5rem;
+  }
+
+  .story-content :global(.sf-carousel-dot) {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #cccccc;
+    border: none;
+    padding: 0;
+  }
+
+  .story-content :global(.sf-carousel-dot.active) {
+    background: #5422b0;
   }
 </style>

@@ -4,6 +4,7 @@ const UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET
 const MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024 // 10MB client limit
 const COMPRESSED_IMAGE_MAX = 5 * 1024 * 1024 // 5MB after compression
 const VIDEO_CHUNK_SIZE = 8 * 1024 * 1024 // 8MB chunks for video upload
+const MAX_CAROUSEL_IMAGES = 8 // Max images per carousel (mobile data consideration)
 
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm']
@@ -80,7 +81,7 @@ export async function compressImage(file: File): Promise<File> {
   })
 }
 
-export { MAX_IMAGE_FILE_SIZE, COMPRESSED_IMAGE_MAX, ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES }
+export { MAX_IMAGE_FILE_SIZE, COMPRESSED_IMAGE_MAX, ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES, MAX_CAROUSEL_IMAGES }
 
 export async function uploadImage(file: File): Promise<UploadResult> {
   const formData = new FormData()
@@ -98,13 +99,13 @@ export async function uploadImage(file: File): Promise<UploadResult> {
       return { url: '', width: 0, height: 0, publicId: '', error: 'Failed to upload image' }
     }
 
-    const data = await response.json()
-    
+    const data = await response.json() as Record<string, unknown>
+
     return {
-      url: data.secure_url,
-      width: data.width,
-      height: data.height,
-      publicId: data.public_id
+      url: data.secure_url as string,
+      width: data.width as number,
+      height: data.height as number,
+      publicId: data.public_id as string
     }
   } catch (err) {
     console.error('Upload error:', err)

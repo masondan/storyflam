@@ -9,7 +9,7 @@
     teamColors,
     showNotification
   } from '$lib/stores'
-  import { uploadImage, getOptimizedUrl, uploadVideo, getOptimizedVideoUrl, compressImage, uploadVideoChunked, MAX_IMAGE_FILE_SIZE, ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES, type ChunkedUploadState } from '$lib/cloudinary'
+  import { uploadImage, getOptimizedUrl, uploadVideo, getOptimizedVideoUrl, compressImage, uploadVideoChunked, MAX_IMAGE_FILE_SIZE, ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES, MAX_CAROUSEL_IMAGES, type ChunkedUploadState } from '$lib/cloudinary'
   import { createStory, updateStory, publishStory, acquireLock, releaseLock, refreshLock } from '$lib/stories'
   import { logActivity } from '$lib/activity'
   import { renderContent } from '$lib/content'
@@ -21,6 +21,7 @@
   let title = ''
   let imageFileInput: HTMLInputElement
   let videoFileInput: HTMLInputElement
+  let carouselFileInput: HTMLInputElement
 
   let showPublishToolbar = false
   let showSaveToolbar = false
@@ -34,6 +35,8 @@
   let quillInstance: any = null
   let uploadingVideo = false
   let uploadingImage = false
+  let uploadingCarousel = false
+  let carouselUploadProgress: { current: number; total: number } | null = null
   let videoUploadProgress = 0
   let videoUploadError: { placeholderId: string; message: string } | null = null
   let videoUploadState: ChunkedUploadState | null = null
@@ -56,8 +59,8 @@
   let showLinkModal = false
   let linkInitialText = ''
 
-  // Media delete overlay state (images only — click-based)
-  let deleteOverlay: { type: 'image', element: HTMLElement } | null = null
+  // Media delete overlay state (images and carousels — click-based)
+  let deleteOverlay: { type: 'image' | 'carousel', element: HTMLElement } | null = null
 
   // Video wrappers currently showing Plyr controls (delete button synced to control visibility)
   let videoWrappersWithControls: HTMLElement[] = []
@@ -259,11 +262,90 @@
       static tagName = 'hr'
     }
     Quill.register(DividerBlot)
+
+    // Register a custom carousel blot for multi-image galleries.
+    // Markup is static (scroll-snap handles swipe/scroll with no JS) so the
+    // exact HTML saved here is what renders unchanged in Preview/Reader/Share.
+    class CarouselBlot extends BlockEmbed {
+      static blotName = 'sf-carousel'
+      static tagName = 'div'
+      static className = 'sf-carousel-wrapper'
+
+      static create(value: Array<{ url: string; width: number; height: number; publicId: string }>) {
+        const node = super.create() as HTMLElement
+        node.setAttribute('contenteditable', 'false')
+        node.classList.add('my-4', 'relative', 'group', 'w-full')
+        node.dataset.carouselImages = JSON.stringify(value || [])
+
+        const images = value || []
+
+        const carousel = document.createElement('div')
+        carousel.className = 'sf-carousel'
+
+        const track = document.createElement('div')
+        track.className = 'sf-carousel-track'
+
+        const dotsWrap = document.createElement('div')
+        dotsWrap.className = 'sf-carousel-dots'
+
+        images.forEach((img, i) => {
+          const slide = document.createElement('div')
+          slide.className = 'sf-carousel-slide'
+          const imageEl = document.createElement('img')
+          imageEl.src = getOptimizedUrl(img.url)
+          imageEl.alt = ''
+          if (img.width) imageEl.setAttribute('width', String(img.width))
+          if (img.height) imageEl.setAttribute('height', String(img.height))
+          slide.appendChild(imageEl)
+          track.appendChild(slide)
+
+          const dot = document.createElement('button')
+          dot.type = 'button'
+          dot.className = 'sf-carousel-dot' + (i === 0 ? ' active' : '')
+          dot.setAttribute('aria-label', `Go to image ${i + 1}`)
+          dotsWrap.appendChild(dot)
+        })
+
+        carousel.appendChild(track)
+        if (images.length > 1) {
+          const prevBtn = document.createElement('button')
+          prevBtn.type = 'button'
+          prevBtn.className = 'sf-carousel-chevron sf-carousel-prev'
+          prevBtn.setAttribute('aria-label', 'Previous image')
+          prevBtn.innerHTML = '<img src="/icons/icon-arrow-left.svg" alt="" />'
+
+          const nextBtn = document.createElement('button')
+          nextBtn.type = 'button'
+          nextBtn.className = 'sf-carousel-chevron sf-carousel-next'
+          nextBtn.setAttribute('aria-label', 'Next image')
+          nextBtn.innerHTML = '<img src="/icons/icon-arrow-right.svg" alt="" />'
+
+          // Chevrons are baked into the stored markup so Preview/Reader/Share
+          // render identically; they're hidden+inert in the editor via CSS
+          // (carousels stay tap-to-delete-only while editing).
+          carousel.appendChild(prevBtn)
+          carousel.appendChild(nextBtn)
+          carousel.appendChild(dotsWrap)
+        }
+        node.appendChild(carousel)
+
+        return node
+      }
+
+      static value(node: HTMLElement): Array<{ url: string; width: number; height: number; publicId: string }> {
+        try {
+          return JSON.parse(node.dataset.carouselImages || '[]')
+        } catch {
+          return []
+        }
+      }
+    }
+    Quill.register(CarouselBlot)
     
     quillInstance = new Quill(editorContainer, {
       theme: 'snow',
       placeholder: 'Text',
-      formats: ['bold', 'header', 'link', 'image', 'cloudinary-video', 'divider'],
+      formats: ['bold', 'header', 'link', 'image', 'cloudinary-video', 'divider', 'sf-carousel'],
       modules: {
         toolbar: false,
         clipboard: {
@@ -275,6 +357,16 @@
     // Listen for text changes to trigger auto-save
     quillInstance.on('text-change', () => {
       scheduleAutoSave()
+      // The delete-overlay button's position is computed from
+      // deleteOverlay.element.offsetTop/offsetLeft directly in the markup.
+      // Svelte only re-evaluates that on reactive invalidation, not on
+      // arbitrary Quill DOM mutations — so if content shifts (e.g. a
+      // paragraph break is added above an image/carousel), the button
+      // would stay at its old coordinates. Reassigning forces Svelte to
+      // recompute the position against the element's current layout.
+      if (deleteOverlay) {
+        deleteOverlay = { ...deleteOverlay }
+      }
     })
 
     // Listen for selection changes to update toolbar active states
@@ -497,6 +589,74 @@
       showNotification('error', 'Upload failed. Please try again.')
     } finally {
       uploadingImage = false
+      input.value = ''
+    }
+  }
+
+  async function handleCarouselUpload(event: Event) {
+    const input = event.target as HTMLInputElement
+    const files = input.files ? Array.from(input.files) : []
+    if (!files.length || !quillInstance) return
+
+    // Reject the whole selection if over the max — no partial/truncated carousels
+    if (files.length > MAX_CAROUSEL_IMAGES) {
+      showNotification('error', `Sorry, ${MAX_CAROUSEL_IMAGES} images max. Try again.`, 3000)
+      input.value = ''
+      return
+    }
+
+    // Validate every file before uploading any of them
+    for (const file of files) {
+      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        showNotification('error', 'Images must be JPG, PNG, or WebP.')
+        input.value = ''
+        return
+      }
+      if (file.size > MAX_IMAGE_FILE_SIZE) {
+        showNotification('error', 'One or more images are too big. Max 10MB each.')
+        input.value = ''
+        return
+      }
+    }
+
+    uploadingCarousel = true
+    carouselUploadProgress = { current: 0, total: files.length }
+
+    try {
+      const uploaded: Array<{ url: string; width: number; height: number; publicId: string }> = []
+
+      for (let i = 0; i < files.length; i++) {
+        const compressedFile = await compressImage(files[i])
+        const result = await uploadImage(compressedFile)
+
+        if (result.error || !result.url) {
+          showNotification('error', 'Upload failed. Please try again.')
+          uploadingCarousel = false
+          carouselUploadProgress = null
+          input.value = ''
+          return
+        }
+
+        uploaded.push({
+          url: result.url,
+          width: result.width,
+          height: result.height,
+          publicId: result.publicId
+        })
+        carouselUploadProgress = { current: i + 1, total: files.length }
+      }
+
+      const range = quillInstance.getSelection(true)
+      quillInstance.insertEmbed(range.index, 'sf-carousel', uploaded)
+      quillInstance.insertText(range.index + 1, '\n')
+      quillInstance.setSelection(range.index + 2)
+      scheduleAutoSave()
+    } catch (err) {
+      console.error('Carousel upload error:', err)
+      showNotification('error', 'Upload failed. Please try again.')
+    } finally {
+      uploadingCarousel = false
+      carouselUploadProgress = null
       input.value = ''
     }
   }
@@ -740,6 +900,12 @@
     showMediaDropdown = false
   }
 
+  function selectCarousel(event: Event) {
+    event.preventDefault()
+    carouselFileInput.click()
+    showMediaDropdown = false
+  }
+
   function updateToolbarActiveStates() {
     if (!quillInstance) {
       isBoldActive = false
@@ -797,6 +963,21 @@
 
   function handleMediaClick(e: MouseEvent) {
     const target = e.target as HTMLElement
+
+    // Carousels: tap anywhere on the carousel toggles a delete overlay for
+    // the whole block (no per-image editing — delete-and-redo only).
+    // Checked before the generic <img> case since carousel slides contain
+    // <img> tags too.
+    const carouselWrapper = target.closest('.sf-carousel-wrapper') as HTMLElement
+    if (carouselWrapper && carouselWrapper.closest('.ql-editor')) {
+      e.preventDefault()
+      deleteOverlay = {
+        type: 'carousel',
+        element: carouselWrapper
+      }
+      return
+    }
+
     const img = target.closest('img') as HTMLImageElement
 
     // Images: click toggles a delete overlay positioned over the image.
@@ -987,6 +1168,8 @@
         <div class="flex items-center gap-2">
           {#if uploadingImage}
             <span>Uploading image</span>
+          {:else if uploadingCarousel}
+            <span>Uploading images <span class="tabular-nums">{carouselUploadProgress?.current || 0}/{carouselUploadProgress?.total || 0}</span></span>
           {:else if uploadingVideo}
             <span>Uploading video <span class="tabular-nums">{videoUploadProgress}%</span></span>
           {:else if saving}
@@ -995,7 +1178,7 @@
             <span>{formatTimeAgo(lastSavedTime)}</span>
           {/if}
         </div>
-        {#if (uploadingImage || saving) && !uploadingVideo}
+        {#if (uploadingImage || uploadingCarousel || saving) && !uploadingVideo}
           <svg class="w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -1169,13 +1352,13 @@
               on:click={toggleMediaDropdown}
               class="toolbar-icon-btn p-1.5 transition-all relative"
               aria-label="Add media"
-              disabled={uploadingImage || uploadingVideo}
+              disabled={uploadingImage || uploadingVideo || uploadingCarousel}
             >
               <img
                 src="/icons/icon-add-fill.svg"
                 alt=""
                 class="w-9 h-9 transition-all"
-                class:animate-pulse={uploadingImage || uploadingVideo}
+                class:animate-pulse={uploadingImage || uploadingVideo || uploadingCarousel}
                 style="filter: brightness(0) saturate(100%) invert(14%) sepia(95%) saturate(3500%) hue-rotate(256deg) brightness(75%) contrast(90%);"
               />
             </button>
@@ -1197,6 +1380,14 @@
                 >
                   <img src="/icons/icon-video.svg" alt="" class="w-6 h-6 shrink-0" style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);" />
                   <span>Video</span>
+                </button>
+                <button
+                  on:click={selectCarousel}
+                  class="dropdown-item w-full text-left px-3 py-3 hover:bg-[#f5f5f5] flex items-center gap-3 text-base font-medium text-[#333] border-t border-[#eee]"
+                  aria-label="Upload image carousel"
+                >
+                  <img src="/icons/icon-carousel.svg" alt="" class="w-6 h-6 shrink-0" style="filter: invert(47%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(55%) contrast(92%);" />
+                  <span>Carousel</span>
                 </button>
               </div>
             {/if}
@@ -1262,6 +1453,14 @@
             accept="image/*"
             class="hidden"
             on:change={handleInlineImageUpload}
+          />
+          <input
+            bind:this={carouselFileInput}
+            type="file"
+            accept="image/*"
+            multiple
+            class="hidden"
+            on:change={handleCarouselUpload}
           />
         </div>
 
@@ -1541,5 +1740,64 @@
 
   .editor-content :global(*)::selection {
     background-color: var(--selection-color) !important;
+  }
+
+  /* Carousel block — static scroll-snap markup, tap anywhere to delete whole block */
+  .editor-content :global(.sf-carousel-wrapper) {
+    margin: 1rem 0;
+    cursor: pointer;
+  }
+
+  .editor-content :global(.sf-carousel-track) {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 0.5rem;
+    scrollbar-width: none;
+  }
+
+  .editor-content :global(.sf-carousel-track::-webkit-scrollbar) {
+    display: none;
+  }
+
+  .editor-content :global(.sf-carousel-slide) {
+    flex: 0 0 100%;
+    scroll-snap-align: start;
+  }
+
+  .editor-content :global(.sf-carousel-slide img) {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 0.5rem;
+    margin: 0;
+  }
+
+  .editor-content :global(.sf-carousel-dots) {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 0.5rem;
+  }
+
+  .editor-content :global(.sf-carousel-dot) {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #cccccc;
+    border: none;
+    padding: 0;
+  }
+
+  .editor-content :global(.sf-carousel-dot.active) {
+    background: #5422b0;
+  }
+
+  /* Chevrons are baked into the stored markup for Preview/Reader/Share, but
+     the editor keeps carousels static/inert (tap-anywhere-to-delete only) —
+     hide and disable them here so they don't interfere with that gesture. */
+  .editor-content :global(.sf-carousel-chevron) {
+    display: none;
   }
 </style>
